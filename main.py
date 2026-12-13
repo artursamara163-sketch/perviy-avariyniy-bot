@@ -1,4 +1,3 @@
-
 import os
 import logging
 
@@ -7,11 +6,14 @@ from telegram import (
     ReplyKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardRemove,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
 )
 from telegram.ext import (
     Application,
     CommandHandler,
     MessageHandler,
+    CallbackQueryHandler,
     ConversationHandler,
     ContextTypes,
     filters,
@@ -57,6 +59,29 @@ location_keyboard = ReplyKeyboardMarkup(
 )
 
 
+def request_keyboard():
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "🟡 Принять заявку",
+                callback_data="claim"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "📞 Связались с клиентом",
+                callback_data="contacted"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "✅ Заявка закрыта",
+                callback_data="closed"
+            )
+        ],
+    ])
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Здравствуйте! 👋\n\n"
@@ -88,6 +113,14 @@ async def services(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• Консультация специалистов.",
         reply_markup=main_keyboard,
     )
+
+
+async def topic_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if message:
+        await message.reply_text(
+            f"ID темы: {message.message_thread_id}"
+        )
 
 
 async def begin_request(
@@ -134,8 +167,15 @@ async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return PHONE_STATE
 
         phone = update.message.contact.phone_number
+
     else:
         phone = update.message.text.strip()
+
+        if phone == "✍️ Ввести номер вручную":
+            await update.message.reply_text(
+                "Введите ваш номер телефона:"
+            )
+            return PHONE_STATE
 
     context.user_data["client_phone"] = phone
 
@@ -183,6 +223,8 @@ async def get_description(
     description = update.message.text.strip()
 
     group_id = os.getenv("TELEGRAM_GROUP_ID")
+    topic_id_value = os.getenv("TELEGRAM_TOPIC_ID")
+
     if not group_id:
         await update.message.reply_text(
             "Извините, сейчас не удалось отправить заявку. "
@@ -201,14 +243,22 @@ async def get_description(
         f"Телефон: {context.user_data.get('client_phone')}\n"
         f"Telegram: {username}\n"
         f"{context.user_data.get('location')}\n\n"
-        f"Описание: {description}"
+        f"Описание: {description}\n\n"
+        "Статус: 🆕 Новая заявка"
     )
 
     try:
-        await context.bot.send_message(
-            chat_id=int(group_id),
-            text=message,
-        )
+        send_args = {
+            "chat_id": int(group_id),
+            "text": message,
+            "reply_markup": request_keyboard(),
+        }
+
+        if topic_id_value:
+            send_args["message_thread_id"] = int(topic_id_value)
+
+        await context.bot.send_message(**send_args)
+
     except Exception:
         logging.exception("Не удалось отправить заявку в группу")
         await update.message.reply_text(
@@ -230,6 +280,40 @@ async def get_description(
     return ConversationHandler.END
 
 
+async def request_status(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    query = update.callback_query
+    await query.answer()
+
+    action = query.data
+    user = query.from_user
+    employee = user.full_name
+
+    current_text = query.message.text or ""
+
+    if "Статус:" in current_text:
+        current_text = current_text.split("Статус:")[0].rstrip()
+
+    if action == "claim":
+        status = f"🟡 Заявку принял: {employee}"
+
+    elif action == "contacted":
+        status = f"📞 С клиентом связались: {employee}"
+
+    elif action == "closed":
+        status = f"✅ Заявку закрыл: {employee}"
+
+    else:
+        return
+
+    await query.edit_message_text(
+        text=f"{current_text}\n\nСтатус: {status}",
+        reply_markup=request_keyboard(),
+    )
+
+
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
     await update.message.reply_text(
@@ -241,6 +325,7 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     token = os.getenv("TELEGRAM_BOT_TOKEN")
+
     if not token:
         raise RuntimeError("Не задан TELEGRAM_BOT_TOKEN")
 
@@ -291,6 +376,8 @@ def main():
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("contact", contact))
     app.add_handler(CommandHandler("services", services))
+    app.add_handler(CommandHandler("topicid", topic_id))
+    app.add_handler(CallbackQueryHandler(request_status))
     app.add_handler(conversation)
 
     app.run_polling()
