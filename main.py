@@ -1,10 +1,18 @@
+
 import os
 import logging
-from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
+
+from telegram import (
+    Update,
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardRemove,
+)
 from telegram.ext import (
     Application,
     CommandHandler,
     MessageHandler,
+    ConversationHandler,
     ContextTypes,
     filters,
 )
@@ -16,44 +24,60 @@ logging.basicConfig(
 
 PHONE = "89870073222"
 
-keyboard = ReplyKeyboardMarkup(
+NAME, PHONE_STATE, LOCATION, DESCRIPTION = range(4)
+
+main_keyboard = ReplyKeyboardMarkup(
     [
+        [KeyboardButton("🚨 Вызвать аварийного комиссара")],
         [KeyboardButton("🚗 Оставить заявку")],
-        [KeyboardButton("📞 Позвонить нам"), KeyboardButton("ℹ️ Наши услуги")],
+        [
+            KeyboardButton("📞 Позвонить нам"),
+            KeyboardButton("ℹ️ Наши услуги"),
+        ],
     ],
     resize_keyboard=True,
 )
 
-async def show_chat_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat = update.effective_chat
-    if chat:
-        logging.warning("CHAT_ID: %s | TYPE: %s", chat.id, chat.type)
+phone_keyboard = ReplyKeyboardMarkup(
+    [
+        [KeyboardButton("📱 Отправить мой номер", request_contact=True)],
+        [KeyboardButton("✍️ Ввести номер вручную")],
+    ],
+    resize_keyboard=True,
+    one_time_keyboard=True,
+)
+
+location_keyboard = ReplyKeyboardMarkup(
+    [
+        [KeyboardButton("📍 Отправить геопозицию", request_location=True)],
+        [KeyboardButton("✍️ Ввести адрес вручную")],
+    ],
+    resize_keyboard=True,
+    one_time_keyboard=True,
+)
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await show_chat_id(update, context)
     await update.message.reply_text(
         "Здравствуйте! 👋\n\n"
-        "Вы обратились в компанию «Первый аварийный».\n"
-        "Помогаем после ДТП: независимая экспертиза, ОСАГО "
-        "и сопровождение до получения страховой выплаты.\n\n"
+        "Вы обратились в компанию «Первый аварийный».\n\n"
+        "Помогаем после ДТП: независимая экспертиза, "
+        "ОСАГО и сопровождение до получения страховой выплаты.\n\n"
         "Выберите нужный пункт:",
-        reply_markup=keyboard,
+        reply_markup=main_keyboard,
     )
+
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await start(update, context)
 
-async def contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(f"📞 Позвоните нам: +{PHONE}")
 
-async def request(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Чтобы оставить заявку, напишите, пожалуйста:\n"
-        "1. Как вас зовут?\n"
-        "2. Ваш номер телефона?\n"
-        "3. Когда произошло ДТП?\n"
-        "4. Что случилось со страховой выплатой?"
+        f"📞 Позвоните нам: +{PHONE}",
+        reply_markup=main_keyboard,
     )
+
 
 async def services(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -61,23 +85,159 @@ async def services(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• Независимая оценка ущерба после ДТП.\n"
         "• Помощь при занижении выплаты ОСАГО.\n"
         "• Сопровождение от ДТП до получения выплаты.\n"
-        "• Консультация специалистов."
+        "• Консультация специалистов.",
+        reply_markup=main_keyboard,
     )
 
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await show_chat_id(update, context)
+
+async def begin_request(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     text = update.message.text
 
-    if text == "🚗 Оставить заявку":
-        await request(update, context)
-    elif text == "📞 Позвонить нам":
-        await contact(update, context)
-    elif text == "ℹ️ Наши услуги":
-        await services(update, context)
+    if text == "🚨 Вызвать аварийного комиссара":
+        context.user_data["request_type"] = "СРОЧНЫЙ ВЫЗОВ КОМИССАРА"
     else:
-        await update.message.reply_text(
-            "Спасибо! Чтобы оставить заявку, нажмите «🚗 Оставить заявку»."
+        context.user_data["request_type"] = "ОБЫЧНАЯ ЗАЯВКА"
+
+    context.user_data["location"] = None
+
+    await update.message.reply_text(
+        "📝 Давайте оформим заявку.\n\n"
+        "Как вас зовут?",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    return NAME
+
+
+async def get_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["client_name"] = update.message.text.strip()
+
+    await update.message.reply_text(
+        "📱 Отправьте свой номер телефона кнопкой ниже "
+        "или введите его вручную.",
+        reply_markup=phone_keyboard,
+    )
+    return PHONE_STATE
+
+
+async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.contact:
+        if update.message.contact.user_id not in (
+            None,
+            update.effective_user.id,
+        ):
+            await update.message.reply_text(
+                "Пожалуйста, отправьте свой собственный номер."
+            )
+            return PHONE_STATE
+
+        phone = update.message.contact.phone_number
+    else:
+        phone = update.message.text.strip()
+
+    context.user_data["client_phone"] = phone
+
+    await update.message.reply_text(
+        "📍 Теперь отправьте геопозицию места ДТП "
+        "кнопкой ниже.\n\n"
+        "Если не получается, нажмите «Ввести адрес вручную» "
+        "и напишите адрес или ближайший ориентир.",
+        reply_markup=location_keyboard,
+    )
+    return LOCATION
+
+
+async def get_location(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.location:
+        loc = update.message.location
+        context.user_data["location"] = (
+            f"Геопозиция: https://maps.google.com/?q={loc.latitude},{loc.longitude}\n"
+            f"Координаты: {loc.latitude}, {loc.longitude}"
         )
+    else:
+        address = update.message.text.strip()
+
+        if address == "✍️ Ввести адрес вручную":
+            await update.message.reply_text(
+                "Напишите адрес ДТП или ближайший ориентир."
+            )
+            return LOCATION
+
+        context.user_data["location"] = f"Адрес: {address}"
+
+    await update.message.reply_text(
+        "✍️ Кратко опишите, что произошло.\n\n"
+        "Например: столкновение двух автомобилей, "
+        "есть ли пострадавшие, оформлена ли авария.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    return DESCRIPTION
+
+
+async def get_description(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    description = update.message.text.strip()
+
+    group_id = os.getenv("TELEGRAM_GROUP_ID")
+    if not group_id:
+        await update.message.reply_text(
+            "Извините, сейчас не удалось отправить заявку. "
+            "Позвоните нам: +79870073222",
+            reply_markup=main_keyboard,
+        )
+        return ConversationHandler.END
+
+    client = update.effective_user
+    username = f"@{client.username}" if client.username else "не указан"
+
+    message = (
+        "🚨 НОВАЯ ЗАЯВКА — ПЕРВЫЙ АВАРИЙНЫЙ\n\n"
+        f"Тип: {context.user_data.get('request_type')}\n"
+        f"Имя: {context.user_data.get('client_name')}\n"
+        f"Телефон: {context.user_data.get('client_phone')}\n"
+        f"Telegram: {username}\n"
+        f"{context.user_data.get('location')}\n\n"
+        f"Описание: {description}"
+    )
+
+    try:
+        await context.bot.send_message(
+            chat_id=int(group_id),
+            text=message,
+        )
+    except Exception:
+        logging.exception("Не удалось отправить заявку в группу")
+        await update.message.reply_text(
+            "Не удалось отправить заявку. "
+            "Пожалуйста, позвоните нам: +79870073222",
+            reply_markup=main_keyboard,
+        )
+        return ConversationHandler.END
+
+    await update.message.reply_text(
+        "✅ Ваша заявка успешно отправлена!\n\n"
+        "Специалист компании «Первый аварийный» "
+        "свяжется с вами.\n\n"
+        "Спасибо за обращение!",
+        reply_markup=main_keyboard,
+    )
+
+    context.user_data.clear()
+    return ConversationHandler.END
+
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.clear()
+    await update.message.reply_text(
+        "Оформление заявки отменено.",
+        reply_markup=main_keyboard,
+    )
+    return ConversationHandler.END
+
 
 def main():
     token = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -86,14 +246,55 @@ def main():
 
     app = Application.builder().token(token).build()
 
+    conversation = ConversationHandler(
+        entry_points=[
+            MessageHandler(
+                filters.Regex(
+                    r"^(🚨 Вызвать аварийного комиссара|🚗 Оставить заявку)$"
+                ) & filters.ChatType.PRIVATE,
+                begin_request,
+            )
+        ],
+        states={
+            NAME: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_name,
+                )
+            ],
+            PHONE_STATE: [
+                MessageHandler(filters.CONTACT, get_phone),
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_phone,
+                ),
+            ],
+            LOCATION: [
+                MessageHandler(filters.LOCATION, get_location),
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_location,
+                ),
+            ],
+            DESCRIPTION: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_description,
+                )
+            ],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)],
+        allow_reentry=True,
+    )
+
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("contact", contact))
-    app.add_handler(CommandHandler("request", request))
     app.add_handler(CommandHandler("services", services))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    app.add_handler(conversation)
 
     app.run_polling()
+
 
 if __name__ == "__main__":
     main()
