@@ -1,4 +1,3 @@
-
 import os
 import logging
 from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
@@ -25,7 +24,13 @@ keyboard = ReplyKeyboardMarkup(
     resize_keyboard=True,
 )
 
+async def show_chat_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if chat:
+        logging.warning("CHAT_ID: %s | TYPE: %s", chat.id, chat.type)
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await show_chat_id(update, context)
     await update.message.reply_text(
         "Здравствуйте! 👋\n\n"
         "Вы обратились в компанию «Первый аварийный».\n"
@@ -39,9 +44,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await start(update, context)
 
 async def contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        f"📞 Позвоните нам: +{PHONE}"
-    )
+    await update.message.reply_text(f"📞 Позвоните нам: +{PHONE}")
 
 async def request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -62,6 +65,7 @@ async def services(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await show_chat_id(update, context)
     text = update.message.text
 
     if text == "🚗 Оставить заявку":
@@ -86,6 +90,7 @@ def main():
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("contact", contact))
     app.add_handler(CommandHandler("request", request))
+    app.add_handler(CommandHandler("services", services))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
     app.run_polling()
