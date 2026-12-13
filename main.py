@@ -1,3 +1,4 @@
+
 import os
 import logging
 
@@ -83,7 +84,7 @@ def request_keyboard():
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         "Здравствуйте! 👋\n\n"
         "Вы обратились в компанию «Первый аварийный».\n\n"
         "Помогаем после ДТП: независимая экспертиза, "
@@ -98,14 +99,14 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         f"📞 Позвоните нам: +{PHONE}",
         reply_markup=main_keyboard,
     )
 
 
 async def services(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
+    await update.effective_message.reply_text(
         "🚗 Наши услуги:\n\n"
         "• Независимая оценка ущерба после ДТП.\n"
         "• Помощь при занижении выплаты ОСАГО.\n"
@@ -117,9 +118,35 @@ async def services(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def topic_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
+
     if message:
+        logging.info(
+            "TOPIC CHECK: chat_id=%s, thread_id=%s, chat_type=%s",
+            update.effective_chat.id,
+            message.message_thread_id,
+            update.effective_chat.type,
+        )
+
         await message.reply_text(
+            f"ID группы: {update.effective_chat.id}\n"
             f"ID темы: {message.message_thread_id}"
+        )
+
+
+async def debug_group_message(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    message = update.effective_message
+
+    if message:
+        logging.info(
+            "GROUP MESSAGE RECEIVED: chat_id=%s, thread_id=%s, "
+            "user_id=%s, text=%s",
+            update.effective_chat.id,
+            message.message_thread_id,
+            update.effective_user.id if update.effective_user else None,
+            message.text or "[не текстовое сообщение]",
         )
 
 
@@ -379,6 +406,13 @@ def main():
     app.add_handler(CommandHandler("topicid", topic_id))
     app.add_handler(CallbackQueryHandler(request_status))
     app.add_handler(conversation)
+
+    app.add_handler(
+        MessageHandler(
+            filters.ChatType.GROUPS & filters.ALL,
+            debug_group_message,
+        )
+    )
 
     app.run_polling()
 
